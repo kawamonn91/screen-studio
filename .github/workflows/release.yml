@@ -1,0 +1,58 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: 版の照合
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          echo "version: $version / ref: $GITHUB_REF_NAME"
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::タグ（$GITHUB_REF_NAME）が package.json の version（$version）と合いません"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: 依存・型チェック・テスト・ビルド
+        run: |
+          npm ci --no-audit --no-fund
+          npm run typecheck
+          npm test
+          npm run build
+
+      - name: tarball とチェックサムを作成
+        run: |
+          mkdir -p release-dist
+          npm pack --pack-destination release-dist
+          (cd release-dist && sha256sum *.tgz > SHA256SUMS && cat SHA256SUMS)
+
+      - name: GitHub Releases を作成
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" release-dist/* --target "$GITHUB_SHA" \
+            --title "@kawamonn91/screen-studio $VERSION" \
+            --notes "npm tarball（コミット $GITHUB_SHA）。導入方法は README を参照。"

@@ -1,0 +1,125 @@
+// GitHub App で、このリポジトリの画面のデータを読む・ブランチと PR を作る
+// - 書き込むのは studio/ で始まるブランチだけ（main には書かない。ここで止める）
+// - 秘密鍵はこのサーバーにだけ置き、ブラウザには渡さない。インストールのトークンは1時間で切れる（5分前に取り直す）
+import { signRs256 } from './jwt.js';
+import type { Fetch } from './access.js';
+
+export const BRANCH_PREFIX = 'studio/';
+const API = 'https://api.github.com';
+
+export class GitHubError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
+export interface ScreenFile {
+  name: string;
+  text: string;
+  // GitHub のファイルの sha（直す前の版。更新のときに渡す）
+  sha: string;
+}
+
+export class GitHub {
+  private token = '';
+  private tokenExp = 0;
+
+  constructor(
+    private readonly o: { appId: string; installationId: string; privateKey: string; owner: string; repo: string },
+    private readonly fetcher: Fetch = fetch,
+    private readonly now: () => number = () => Date.now(),
+  ) {}
+
+  private get repoPath() {
+    return `/repos/${this.o.owner}/${this.o.repo}`;
+  }
+
+  private async installationToken(): Promise<string> {
+    if (this.token && this.now() < this.tokenExp - 300_000) return this.token;
+    const sec = Math.floor(this.now() / 1000);
+    const jwt = signRs256({ iat: sec - 60, exp: sec + 540, iss: this.o.appId }, this.o.privateKey);
+    const r = await this.fetcher(`${API}/app/installations/${this.o.installationId}/access_tokens`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${jwt}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' },
+    });
+    if (!r.ok) throw new GitHubError(`GitHub App のトークンを取れません（${r.status}）`, 502);
+    const body = (await r.json()) as { token: string; expires_at: string };
+    this.token = body.token;
+    this.tokenExp = Date.parse(body.expires_at);
+    return this.token;
+  }
+
+  private async call<T>(method: string, path: string, body?: unknown, ok404 = false): Promise<T | null> {
+    const token = await this.installationToken();
+    const r = await this.fetcher(`${API}${path}`, {
+      method,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28',
+        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    if (ok404 && r.status === 404) return null;
+    if (!r.ok) {
+      const msg = await r.text().catch(() => '');
+      throw new GitHubError(`GitHub が断りました（${method} ${path.replace(this.repoPath, '')}: ${r.status} ${msg.slice(0, 200)}）`, r.status === 422 || r.status === 409 ? 409 : 502);
+    }
+    return (r.status === 204 ? null : await r.json()) as T;
+  }
+
+  async mainSha(): Promise<string> {
+    const r = await this.call<{ object: { sha: string } }>('GET', `${this.repoPath}/git/ref/heads/main`);
+    return r!.object.sha;
+  }
+
+  // main の web/screens/ の画面（screen.schema.json を除く）
+  async listScreens(): Promise<string[]> {
+    const r = await this.call<{ name: string; type: string }[]>('GET', `${this.repoPath}/contents/web/screens?ref=main`);
+    return (r ?? [])
+      .filter((f) => f.type === 'file' && /^[a-z0-9-]{1,40}\.json$/.test(f.name) && f.name !== 'screen.schema.json')
+      .map((f) => f.name.replace(/\.json$/, ''))
+      .sort();
+  }
+
+  async getScreen(name: string, ref = 'main'): Promise<ScreenFile | null> {
+    const r = await this.call<{ content: string; sha: string; encoding: string }>('GET', `${this.repoPath}/contents/web/screens/${name}.json?ref=${encodeURIComponent(ref)}`, undefined, true);
+    if (!r) return null;
+    return { name, text: Buffer.from(r.content, 'base64').toString('utf-8'), sha: r.sha };
+  }
+
+  private static checkBranch(branch: string) {
+    if (!branch.startsWith(BRANCH_PREFIX) || !/^studio\/[a-z0-9-]{1,80}$/.test(branch)) throw new GitHubError(`studio/ のほかのブランチには書きません（${branch}）`, 400);
+  }
+
+  async createBranch(branch: string, fromSha: string): Promise<void> {
+    GitHub.checkBranch(branch);
+    await this.call('POST', `${this.repoPath}/git/refs`, { ref: `refs/heads/${branch}`, sha: fromSha });
+  }
+
+  async putScreen(branch: string, name: string, text: string, prevSha: string | null, message: string): Promise<void> {
+    GitHub.checkBranch(branch);
+    const payload: Record<string, string> = {
+      message,
+      content: Buffer.from(text, 'utf-8').toString('base64'),
+      branch,
+    };
+    if (prevSha) payload.sha = prevSha;
+    await this.call('PUT', `${this.repoPath}/contents/web/screens/${name}.json`, payload);
+  }
+
+  async deleteBranch(branch: string): Promise<void> {
+    GitHub.checkBranch(branch);
+    await this.call('DELETE', `${this.repoPath}/git/refs/heads/${branch}`, undefined, true);
+  }
+
+  async createPr(o: { branch: string; title: string; body: string; draft: boolean }): Promise<{ number: number; url: string }> {
+    GitHub.checkBranch(o.branch);
+    const r = await this.call<{ number: number; html_url: string }>('POST', `${this.repoPath}/pulls`, { title: o.title, head: o.branch, base: 'main', body: o.body, draft: o.draft });
+    return { number: r!.number, url: r!.html_url };
+  }
+}

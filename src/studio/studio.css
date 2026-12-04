@@ -1,0 +1,106 @@
+/* 画面の編集画面（studio.html）だけの見た目 */
+.studio {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+}
+.studio-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--c-line);
+  font-size: var(--font-small);
+}
+.studio-bar label {
+  display: flex;
+  gap: var(--space-1);
+  align-items: center;
+}
+.studio-bar select,
+.studio-bar button {
+  font: inherit;
+  padding: var(--space-1) var(--space-2);
+}
+.studio-status {
+  color: var(--c-ok);
+}
+.studio-bad {
+  color: var(--c-danger);
+  font-weight: 600;
+}
+.studio-note {
+  color: var(--c-muted);
+}
+.studio-errors {
+  margin: 0;
+  padding: var(--space-2) var(--space-3) var(--space-2) 2rem;
+  color: var(--c-danger);
+  font-size: var(--font-small);
+  border-bottom: 1px solid var(--c-line);
+  max-height: 8rem;
+  overflow: auto;
+}
+.studio-editor {
+  flex: 1;
+  min-height: 0;
+}
+.studio-hidden {
+  border: 1px dashed var(--c-line);
+  border-radius: var(--radius);
+  padding: var(--space-2) var(--space-3);
+  color: var(--c-muted);
+  font-size: var(--font-small);
+}
+
+/* 「PR にする」の窓 */
+.studio-dialog {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, CanvasText 35%, transparent);
+}
+.studio-dialog-box {
+  background: var(--c-bg);
+  color: var(--c-text);
+  border-radius: var(--radius);
+  padding: var(--space-4);
+  width: min(32rem, calc(100vw - 2rem));
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  font-size: var(--font-small);
+}
+.studio-dialog-box h2 {
+  margin: 0;
+  font-size: 1.1rem;
+}
+.studio-dialog-box label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.studio-dialog-box label.studio-check {
+  flex-direction: row;
+  align-items: flex-start;
+}
+.studio-dialog-box input:not([type='checkbox']),
+.studio-dialog-box button {
+  font: inherit;
+  padding: var(--space-1) var(--space-2);
+}
+.studio-dialog-box p {
+  margin: 0;
+}
+.studio-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+.studio-loading {
+  padding: var(--space-4);
+  color: var(--c-muted);
+}
