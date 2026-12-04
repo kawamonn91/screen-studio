@@ -3,6 +3,7 @@
 // - 秘密鍵はこのサーバーにだけ置き、ブラウザには渡さない。インストールのトークンは1時間で切れる（5分前に取り直す）
 import { signRs256 } from './jwt.js';
 import type { Fetch } from './access.js';
+import { NAME_RE } from './drafts.js';
 
 export const BRANCH_PREFIX = 'studio/';
 const API = 'https://api.github.com';
@@ -86,7 +87,12 @@ export class GitHub {
       .sort();
   }
 
+  private static checkName(name: string) {
+    if (!NAME_RE.test(name)) throw new GitHubError(`画面の名前の形が違います（${name}）`, 400);
+  }
+
   async getScreen(name: string, ref = 'main'): Promise<ScreenFile | null> {
+    GitHub.checkName(name);
     const r = await this.call<{ content: string; sha: string; encoding: string }>('GET', `${this.repoPath}/contents/web/screens/${name}.json?ref=${encodeURIComponent(ref)}`, undefined, true);
     if (!r) return null;
     return { name, text: Buffer.from(r.content, 'base64').toString('utf-8'), sha: r.sha };
@@ -103,6 +109,7 @@ export class GitHub {
 
   async putScreen(branch: string, name: string, text: string, prevSha: string | null, message: string): Promise<void> {
     GitHub.checkBranch(branch);
+    GitHub.checkName(name);
     const payload: Record<string, string> = {
       message,
       content: Buffer.from(text, 'utf-8').toString('base64'),

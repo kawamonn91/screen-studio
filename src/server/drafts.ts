@@ -1,5 +1,6 @@
 // 下書き（画面ごとに1つ。開発者2人で共有）。$STUDIO_DATA_DIR/drafts/<画面>.json に置く
 // 書き込みは一時ファイルに書いてから名前を変える（途中で止まっても壊れた下書きを残さない）
+import { randomBytes } from 'node:crypto';
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync, appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -50,8 +51,14 @@ export class DraftStore {
 
   put(name: string, d: Draft): void {
     const f = this.file(name);
-    writeFileSync(`${f}.tmp`, JSON.stringify(d), { mode: 0o600 });
-    renameSync(`${f}.tmp`, f);
+    const tmp = `${f}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
+    try {
+      writeFileSync(tmp, JSON.stringify(d), { mode: 0o600 });
+      renameSync(tmp, f);
+    } catch (e) {
+      rmSync(tmp, { force: true });
+      throw e;
+    }
   }
 
   remove(name: string): void {

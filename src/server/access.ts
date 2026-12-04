@@ -6,9 +6,14 @@ import { splitJwt, verifyRs256 } from './jwt.js';
 
 export type Fetch = typeof fetch;
 
+const CERTS_TTL_MS = 3_600_000;
+const REFRESH_COOLDOWN_MS = 60_000;
+const CERTS_TIMEOUT_MS = 10_000;
+
 export class AccessVerifier {
   private keys: (JsonWebKey & { kid?: string })[] = [];
   private fetchedAt = 0;
+  private inflight: Promise<(JsonWebKey & { kid?: string })[]> | null = null;
 
   constructor(
     private readonly teamUrl: string,
@@ -19,22 +24,29 @@ export class AccessVerifier {
   ) {}
 
   private async certs(force = false) {
-    // 鍵は1時間ごとに取り直す（Access は鍵を入れ替える。知らない kid が来たときも取り直す）
-    if (force || !this.keys.length || this.now() - this.fetchedAt > 3_600_000) {
-      const r = await this.fetcher(`${this.teamUrl}/cdn-cgi/access/certs`);
+    const age = this.now() - this.fetchedAt;
+    const stale = !this.keys.length || age > CERTS_TTL_MS;
+    const allowForce = force && (this.fetchedAt === 0 || age >= REFRESH_COOLDOWN_MS);
+    if (!stale && !allowForce) return this.keys;
+    if (this.inflight) return this.inflight;
+    this.inflight = (async () => {
+      const r = await this.fetcher(`${this.teamUrl}/cdn-cgi/access/certs`, { signal: AbortSignal.timeout(CERTS_TIMEOUT_MS) });
       if (!r.ok) throw new Error(`Access の鍵を取れません（${r.status}）`);
       const body = (await r.json()) as { keys?: (JsonWebKey & { kid?: string })[] };
       this.keys = Array.isArray(body.keys) ? body.keys : [];
       this.fetchedAt = this.now();
-    }
-    return this.keys;
+      return this.keys;
+    })().finally(() => {
+      this.inflight = null;
+    });
+    return this.inflight;
   }
 
   // 正しければメールを返す。だめなら null
   async verify(token: string | undefined): Promise<string | null> {
     if (!token) return null;
     const parts = splitJwt(token);
-    if (!parts || !parts.header.kid) return null;
+    if (!parts || typeof parts.header.kid !== 'string' || !parts.header.kid) return null;
     let key = (await this.certs()).find((k) => k.kid === parts.header.kid);
     if (!key) key = (await this.certs(true)).find((k) => k.kid === parts.header.kid);
     if (!key || !verifyRs256(parts, key)) return null;
@@ -43,7 +55,7 @@ export class AccessVerifier {
     const aud = Array.isArray(p.aud) ? p.aud : [p.aud];
     if (!aud.includes(this.aud)) return null;
     if (p.iss !== this.teamUrl) return null;
-    if (typeof p.exp !== 'number' || p.exp < sec) return null;
+    if (typeof p.exp !== 'number' || p.exp <= sec) return null;
     if (typeof p.nbf === 'number' && p.nbf > sec + 60) return null;
     const email = typeof p.email === 'string' ? p.email.toLowerCase() : '';
     return email && this.allowed.includes(email) ? email : null;

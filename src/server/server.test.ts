@@ -136,6 +136,63 @@ describe('studio-server', () => {
     expect(cfg.github.owner).toBe('org');
     expect(cfg.github.repo).toBe('app');
     expect(cfg.publicUrl).toBe('https://studio.example.com');
+    expect(() =>
+      loadConfig(
+        {
+          STUDIO_PUBLIC_URL: 'https://studio.example.com/',
+          STUDIO_ALLOWED_EMAILS: 'dev@example.com',
+          STUDIO_STATIC_DIR: '/app/public',
+          STUDIO_DATA_DIR: '/data',
+          STUDIO_ACCESS_TEAM_URL: 'http://team.cloudflareaccess.com',
+          STUDIO_ACCESS_AUD: 'aud',
+          STUDIO_GITHUB_APP_ID: '1',
+          STUDIO_GITHUB_INSTALLATION_ID: '2',
+          STUDIO_GITHUB_APP_KEY_FILE: '/key.pem',
+        },
+        () => '-----BEGIN PRIVATE KEY-----\nxxx\n-----END PRIVATE KEY-----',
+        { owner: 'org', repo: 'app' },
+      ),
+    ).toThrow(/https:\/\//);
+  });
+
+  it('AccessVerifier は null ヘッダ・exp==now を拒否し、未知 kid 連打でも JWKS 再取得にクールダウンを適用する', async () => {
+    const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'k1' };
+    let fetchCount = 0;
+    const fakeFetch = (async () => {
+      fetchCount++;
+      return new Response(JSON.stringify({ keys: [jwk] }), { status: 200 });
+    }) as unknown as typeof fetch;
+    let nowMs = 1_700_000_000_000;
+    const verifier = new AccessVerifier('https://team.cloudflareaccess.com', 'aud-1', ['dev@example.com'], fakeFetch, () => nowMs);
+
+    // header が JSON null でも例外で落ちず null を返す
+    const nullHdr = `${Buffer.from('null').toString('base64url')}.${Buffer.from('{}').toString('base64url')}.sig`;
+    expect(await verifier.verify(nullHdr)).toBeNull();
+
+    // exp === now は期限切れ扱い
+    const expiredExact = makeAccessJwt(
+      { aud: ['aud-1'], iss: 'https://team.cloudflareaccess.com', exp: Math.floor(nowMs / 1000), email: 'dev@example.com' },
+      privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
+      'k1',
+    );
+    expect(await verifier.verify(expiredExact)).toBeNull();
+    expect(fetchCount).toBe(1);
+
+    // 未知 kid を連続送信してもクールダウン内は再取得しない
+    const unknownKid = makeAccessJwt(
+      { aud: ['aud-1'], iss: 'https://team.cloudflareaccess.com', exp: Math.floor(nowMs / 1000) + 60, email: 'dev@example.com' },
+      privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
+      'unknown-kid',
+    );
+    expect(await verifier.verify(unknownKid)).toBeNull();
+    expect(await verifier.verify(unknownKid)).toBeNull();
+    expect(fetchCount).toBe(1);
+
+    // 61 秒後には再取得が許可される
+    nowMs += 61_000;
+    expect(await verifier.verify(unknownKid)).toBeNull();
+    expect(fetchCount).toBe(2);
   });
 
   it('認証・Origin チェック・新規画面作成・下書き保存・PR 作成が一通り動く', async () => {

@@ -76,6 +76,22 @@ describe('Renderer・validateScreen・screenJsonSchema', () => {
     expect(errs.length).toBeGreaterThanOrEqual(2);
   });
 
+  it('Object.prototype 由来のキーを拒否し、エラー件数を上限で打ち切る', () => {
+    const withProto = {
+      root: { props: { title: 'テスト', schemaVersion: 1 } },
+      content: [{ type: 'Heading', props: { id: 'h1', text: '見出し', level: '1', visibleWhen: 'always', toString: 'x', constructor: 'y' } }],
+    };
+    const errs = validateScreen(withProto, registry);
+    expect(errs.some((e) => e.includes('toString'))).toBe(true);
+    expect(errs.some((e) => e.includes('constructor'))).toBe(true);
+
+    const manyBad = {
+      root: { props: { title: 'テスト', schemaVersion: 1 } },
+      content: Array.from({ length: 150 }, (_, i) => ({ type: 'Unknown', props: { id: `u${i}` } })),
+    };
+    expect(validateScreen(manyBad, registry).length).toBeLessThanOrEqual(100);
+  });
+
   it('screenJsonSchema が指定したオリジンで $id を生成する', () => {
     const schema = screenJsonSchema(registry, 'https://app.example.com/');
     expect(schema.$id).toBe('https://app.example.com/screen.schema.v1.json');

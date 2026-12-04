@@ -256,16 +256,22 @@ export function createHandler(d: Deps) {
       const input = { name, title, jiraKey, summary, isNew };
       const branch = branchName(name, now());
       await d.github.createBranch(branch, await d.github.mainSha());
+      let pr: { number: number; url: string };
       try {
         await d.github.putScreen(branch, name, text, main ? main.sha : null, `${prTitle(input)}\n\n編集画面（${brand.studioName}）から作った。`);
-        const pr = await d.github.createPr({ branch, title: prTitle(input), body: prBody(input, brand), draft: body.draft !== false });
-        d.drafts.remove(name);
-        d.drafts.log(email, 'pr', `${name} #${pr.number}`);
-        return send(res, 200, pr);
+        pr = await d.github.createPr({ branch, title: prTitle(input), body: prBody(input, brand), draft: body.draft !== false });
       } catch (e) {
         await d.github.deleteBranch(branch).catch(() => undefined);
         throw e;
       }
+      // PR 作成後のローカル後処理の失敗で作成済みブランチ（PR）を消さない
+      try {
+        d.drafts.remove(name);
+        d.drafts.log(email, 'pr', `${name} #${pr.number}`);
+      } catch (e) {
+        console.error(e);
+      }
+      return send(res, 200, pr);
     }
 
     throw new HttpError(404, 'ありません');
