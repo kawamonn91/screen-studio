@@ -55,13 +55,15 @@ export function loadConfig(
   if (!owner) throw new Error('STUDIO_GITHUB_OWNER がありません');
   const repo = (env.STUDIO_GITHUB_REPO ?? defaults.repo ?? '').trim();
   if (!repo) throw new Error('STUDIO_GITHUB_REPO がありません');
+  const teamUrl = need(env, 'STUDIO_ACCESS_TEAM_URL').replace(/\/+$/, '');
+  if (!/^https:\/\//.test(teamUrl)) throw new Error('STUDIO_ACCESS_TEAM_URL は https:// で書いてください');
   return {
     port: Number(env.PORT) || 8080,
     staticDir: need(env, 'STUDIO_STATIC_DIR'),
     dataDir: need(env, 'STUDIO_DATA_DIR'),
     publicUrl,
     access: {
-      teamUrl: need(env, 'STUDIO_ACCESS_TEAM_URL').replace(/\/+$/, ''),
+      teamUrl,
       aud: need(env, 'STUDIO_ACCESS_AUD'),
       allowedEmails: emails,
     },

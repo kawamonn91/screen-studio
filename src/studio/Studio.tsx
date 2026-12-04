@@ -1,6 +1,6 @@
 // 画面の編集画面（GUI）。開発者だけが使う（本番の画面には含めない）
 import { Puck, type Data } from '@puckeditor/core';
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Registry, ScreenData } from '../screen/types.js';
 import { validateScreen } from '../screen/validate.js';
 import { BackendError, createInitialScreen, detectBackend, type Backend, type DraftInfo, type ScreenInfo, type ScreenTemplate } from './backend.js';
@@ -63,10 +63,14 @@ export function Studio({ registry, screens: repoScreens, brand: givenBrand, back
     if (!given) void detectBackend(repoScreens, brand).then(setBackend);
   }, [given, repoScreens, brand]);
 
+  const openSeqRef = useRef(0);
+
   const open = useCallback(async (b: Backend, name: string, useDraft = true, knownNew = false) => {
+    const seq = ++openSeqRef.current;
     try {
       if (knownNew) {
         const draft = await b.loadDraft(name);
+        if (seq !== openSeqRef.current) return;
         if (!draft) throw new BackendError('下書きが見つかりませんでした', 404);
         setOpened({ name, initial: draft.data, baseSha: '', isNew: true, draft });
         setCurrent(draft.data);
@@ -80,7 +84,9 @@ export function Studio({ registry, screens: repoScreens, brand: givenBrand, back
       } catch (e) {
         if (!(e instanceof BackendError && e.status === 404 && useDraft)) throw e;
       }
+      if (seq !== openSeqRef.current) return;
       const draft = useDraft ? await b.loadDraft(name) : null;
+      if (seq !== openSeqRef.current) return;
       if (!main) {
         if (!draft) throw new BackendError('その画面はありません', 404);
         setOpened({ name, initial: draft.data, baseSha: '', isNew: true, draft });
@@ -95,6 +101,7 @@ export function Studio({ registry, screens: repoScreens, brand: givenBrand, back
       setMessage(draft ? `下書き（${when(draft.savedAt)}・${draft.savedBy}）を開きました` : '');
       setGen((g) => g + 1);
     } catch (e) {
+      if (seq !== openSeqRef.current) return;
       setMessage(`開けませんでした: ${errText(e)}`);
     }
   }, []);

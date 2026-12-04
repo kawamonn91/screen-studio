@@ -17,13 +17,18 @@ export interface JwtParts {
   signature: Buffer;
 }
 
+const isPlainObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
 export function splitJwt(token: string): JwtParts | null {
   const p = token.split('.');
   if (p.length !== 3 || p.some((x) => !/^[A-Za-z0-9_-]+$/.test(x))) return null;
   try {
+    const header = JSON.parse(Buffer.from(p[0]!, 'base64url').toString('utf-8')) as unknown;
+    const payload = JSON.parse(Buffer.from(p[1]!, 'base64url').toString('utf-8')) as unknown;
+    if (!isPlainObject(header) || !isPlainObject(payload)) return null;
     return {
-      header: JSON.parse(Buffer.from(p[0]!, 'base64url').toString('utf-8')),
-      payload: JSON.parse(Buffer.from(p[1]!, 'base64url').toString('utf-8')),
+      header: header as { alg?: string; kid?: string },
+      payload,
       signed: Buffer.from(`${p[0]}.${p[1]}`),
       signature: Buffer.from(p[2]!, 'base64url'),
     };
