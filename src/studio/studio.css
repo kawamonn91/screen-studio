@@ -1,4 +1,5 @@
 /* 画面の編集画面（studio.html）だけの見た目 */
+@import '@puckeditor/core/no-external.css';
 .studio {
   display: flex;
   flex-direction: column;
