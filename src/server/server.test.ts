@@ -169,5 +169,14 @@ describe('studio-server', () => {
     files.set('home', { name: 'home', sha: SHA_B, text: toFileText(VALID) });
     const conflict = await fetch(`${base}/api/drafts/home/pr`, { method: 'POST', headers, body: JSON.stringify({ jiraKey: '', summary: '更新' }) });
     expect(conflict.status).toBe(409);
+
+    // 不正な percent-encoding・NUL バイトは 500 にならず 400 を返し、HEAD は空ボディで 200 を返す
+    const badPct = await fetch(`${base}/%ZZ`, { headers });
+    expect(badPct.status).toBe(400);
+    const nulPath = await fetch(`${base}/%00`, { headers });
+    expect(nulPath.status).toBe(400);
+    const headRes = await fetch(`${base}/`, { method: 'HEAD', headers });
+    expect(headRes.status).toBe(200);
+    expect(await headRes.text()).toBe('');
   });
 });

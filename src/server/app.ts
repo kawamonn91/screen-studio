@@ -97,11 +97,24 @@ function initialScreen(title: string, headingLevel: '1' | '2') {
   };
 }
 
-function serveStatic(staticDir: string, urlPath: string, res: ServerResponse) {
-  let p = decodeURIComponent(urlPath);
+function serveStatic(staticDir: string, urlPath: string, method: string, res: ServerResponse) {
+  let p: string;
+  try {
+    p = decodeURIComponent(urlPath);
+  } catch {
+    res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('URL の形が正しくありません');
+    return;
+  }
+  if (p.includes('\0')) {
+    res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('URL の形が正しくありません');
+    return;
+  }
   if (p === '/' || p === '') p = '/studio.html';
-  const file = normalize(join(staticDir, p));
-  if (!file.startsWith(normalize(staticDir) + sep) || !existsSync(file) || !statSync(file).isFile()) {
+  const root = normalize(staticDir).replace(/[\\/]+$/, '');
+  const file = normalize(join(root, p));
+  if (!file.startsWith(root + sep) || !existsSync(file) || !statSync(file).isFile()) {
     res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('ありません');
     return;
@@ -111,7 +124,19 @@ function serveStatic(staticDir: string, urlPath: string, res: ServerResponse) {
     'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream',
     'Cache-Control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
   });
-  createReadStream(file).pipe(res);
+  if (method === 'HEAD') {
+    res.end();
+    return;
+  }
+  const stream = createReadStream(file);
+  stream.on('error', (err) => {
+    console.error(err);
+    if (!res.headersSent) {
+      res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+    }
+    res.end();
+  });
+  stream.pipe(res);
 }
 
 export function createHandler(d: Deps) {
@@ -251,9 +276,14 @@ export function createHandler(d: Deps) {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'same-origin');
     res.setHeader('X-Frame-Options', 'DENY');
-    const url = new URL(req.url ?? '/', 'http://studio');
-    if (url.pathname === '/healthz') return send(res, 200, { ok: true });
     try {
+      let url: URL;
+      try {
+        url = new URL(req.url ?? '/', 'http://studio');
+      } catch {
+        throw new HttpError(400, 'URL の形が正しくありません');
+      }
+      if (url.pathname === '/healthz') return send(res, 200, { ok: true });
       const h = req.headers['cf-access-jwt-assertion'];
       const email = await d.verify(Array.isArray(h) ? h[0] : h);
       if (!email) throw new HttpError(403, '開発者だけが使えます（Cloudflare Access）');
@@ -265,7 +295,7 @@ export function createHandler(d: Deps) {
       }
       if (url.pathname.startsWith('/api/')) return await route(req, res, email, url.pathname);
       if (method !== 'GET' && method !== 'HEAD') throw new HttpError(405, '使えない操作です');
-      return serveStatic(d.staticDir, url.pathname, res);
+      return serveStatic(d.staticDir, url.pathname, method, res);
     } catch (e) {
       if (e instanceof HttpError) return send(res, e.status, { error: e.message, ...(e.code ? { code: e.code } : {}) });
       if (e instanceof GitHubError) return send(res, e.status, { error: e.message });
