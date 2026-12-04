@@ -1,6 +1,5 @@
 // 画面の編集画面（GUI）。開発者だけが使う（本番の画面には含めない）
 import { Puck, type Data } from '@puckeditor/core';
-import '@puckeditor/core/no-external.css';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { Registry, ScreenData } from '../screen/types.js';
 import { validateScreen } from '../screen/validate.js';

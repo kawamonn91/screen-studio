@@ -16,7 +16,7 @@ GitHub Releases に配布される tarball（`.tgz`）を `package.json` から�
 ```json
 {
   "dependencies": {
-    "@kawamonn91/screen-studio": "https://github.com/kawamonn91/screen-studio/releases/download/v0.1.0/kawamonn91-screen-studio-0.1.0.tgz"
+    "@kawamonn91/screen-studio": "https://github.com/kawamonn91/screen-studio/releases/download/v0.1.1/kawamonn91-screen-studio-0.1.1.tgz"
   }
 }
 ```
