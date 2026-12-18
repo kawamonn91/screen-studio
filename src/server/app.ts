@@ -12,18 +12,47 @@ import { extname, join, normalize, sep } from 'node:path';
 import { DEFAULT_STUDIO_SERVER_BRAND, type StudioServerBrand } from './brand.js';
 import type { DraftStore } from './drafts.js';
 import { isValidNewName, NAME_RE } from './drafts.js';
-import { GitHubError, type GitHub } from './github.js';
+import { GitHubError, type GitHub, type ScreenEntry } from './github.js';
 import { branchName, jiraKeyRegex, prBody, prTitle } from './pr.js';
 
 export interface Deps {
   publicUrl: string;
   staticDir: string;
   verify: (token: string | undefined) => Promise<string | null>;
-  github: Pick<GitHub, 'listScreens' | 'getScreen' | 'mainSha' | 'createBranch' | 'putScreen' | 'createPr' | 'deleteBranch'>;
+  // listScreens は名前だけ（string）でもよい。sha があると見出しを覚えておける
+  github: Pick<GitHub, 'getScreen' | 'mainSha' | 'createBranch' | 'putScreen' | 'createPr' | 'deleteBranch'> & {
+    listScreens: () => Promise<(string | ScreenEntry)[]>;
+  };
   drafts: DraftStore;
   validate: (data: unknown) => string[];
   brand?: Partial<StudioServerBrand>;
   now?: () => Date;
+}
+
+// 一覧で同時に GitHub へ読みに行く数と、覚えておく見出しの数（画面は多くても数十）
+const LIST_CONCURRENCY = 6;
+const TITLE_CACHE_MAX = 1000;
+
+function titleOf(text: string | undefined, fallback: string): string {
+  try {
+    return (JSON.parse(text ?? '{}') as { root?: { props?: { title?: string } } }).root?.props?.title || fallback;
+  } catch {
+    return fallback; // 壊れたファイルは名前で出す
+  }
+}
+
+// 順番を保ったまま、同時に limit 個までで fn を動かす
+export async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i]!);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
 }
 
 class HttpError extends Error {
@@ -143,25 +172,35 @@ export function createHandler(d: Deps) {
   const now = d.now ?? (() => new Date());
   const brand: StudioServerBrand = { ...DEFAULT_STUDIO_SERVER_BRAND, ...d.brand };
   const keyRe = jiraKeyRegex(brand.jiraPrefix);
+  // 画面の版（sha）→ 見出し
+  const titleCache = new Map<string, string>();
 
   const route = async (req: IncomingMessage, res: ServerResponse, email: string, path: string) => {
     const m = req.method ?? 'GET';
     if (m === 'GET' && path === '/api/me') return send(res, 200, { email });
 
     if (m === 'GET' && path === '/api/screens') {
-      const names = await d.github.listScreens();
-      const mainSet = new Set(names);
-      const screens: { name: string; title: string; hasDraft: boolean; isNew?: boolean }[] = [];
-      for (const name of names) {
+      const entries = (await d.github.listScreens()).map((e) => (typeof e === 'string' ? { name: e } : e));
+      const mainSet = new Set(entries.map((e) => e.name));
+      // 見出しは画面ごとに GitHub から読むので、同じ版（sha）の見出しは覚えておき、読むのは変わった画面だけにする。
+      // 読むときも順番に1つずつではなく、数個ずつまとめて読む（画面が多いと一覧が遅くなり、途中で落ちやすくなるため）
+      const titles = await mapLimit(entries, LIST_CONCURRENCY, async ({ name, sha }) => {
+        const cached = sha ? titleCache.get(sha) : undefined;
+        if (cached !== undefined) return cached;
         const f = await d.github.getScreen(name);
-        let title = name;
-        try {
-          title = (JSON.parse(f?.text ?? '{}') as { root?: { props?: { title?: string } } }).root?.props?.title || name;
-        } catch {
-          /* 壊れたファイルは名前で出す */
+        const title = titleOf(f?.text, name);
+        const key = sha || f?.sha;
+        if (key) {
+          if (titleCache.size >= TITLE_CACHE_MAX) titleCache.clear();
+          titleCache.set(key, title);
         }
-        screens.push({ name, title, hasDraft: !!d.drafts.get(name) });
-      }
+        return title;
+      });
+      const screens: { name: string; title: string; hasDraft: boolean; isNew?: boolean }[] = entries.map(({ name }, i) => ({
+        name,
+        title: titles[i] ?? name,
+        hasDraft: !!d.drafts.get(name),
+      }));
       for (const name of d.drafts.list()) {
         if (mainSet.has(name)) continue;
         const dr = d.drafts.get(name);
@@ -304,7 +343,11 @@ export function createHandler(d: Deps) {
       return serveStatic(d.staticDir, url.pathname, method, res);
     } catch (e) {
       if (e instanceof HttpError) return send(res, e.status, { error: e.message, ...(e.code ? { code: e.code } : {}) });
-      if (e instanceof GitHubError) return send(res, e.status, { error: e.message });
+      if (e instanceof GitHubError) {
+        // 502 などの原因を後から追えるように、GitHub に断られたことはログに残す（400・409 は入力の誤りなので残さない）
+        if (e.status >= 500) console.error(`[github] ${req.method ?? 'GET'} ${(req.url ?? '').split('?')[0]} → ${e.status}: ${e.message}`);
+        return send(res, e.status, { error: e.message });
+      }
       console.error(e);
       return send(res, 500, { error: 'サーバーで誤りが起きました' });
     }
