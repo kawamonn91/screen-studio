@@ -55,6 +55,9 @@ export function Studio({ registry, screens: repoScreens, brand: givenBrand, back
   const [prTarget, setPrTarget] = useState<{ name: string; isNew: boolean } | null>(null);
   const [newOpen, setNewOpen] = useState(false);
   const [profile, setProfile] = useState<PreviewProfile>('admin');
+  // 一覧・最初の画面が読めなかったときの理由（「画面を開いています…」のまま止まらないよう、やり直すボタンを出す）
+  const [loadError, setLoadError] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
 
   const config = useMemo(() => toPuckConfig(registry), [registry]);
   const errors = useMemo(() => (current ? validateScreen(current, registry) : []), [current, registry]);
@@ -76,6 +79,7 @@ export function Studio({ registry, screens: repoScreens, brand: givenBrand, back
         setCurrent(draft.data);
         setMessage(`新しい画面の下書き（${when(draft.savedAt)}・${draft.savedBy}）を開きました`);
         setGen((g) => g + 1);
+        setLoadError('');
         return;
       }
       let main: { data: ScreenData; sha: string; isNew?: boolean } | null = null;
@@ -93,6 +97,7 @@ export function Studio({ registry, screens: repoScreens, brand: givenBrand, back
         setCurrent(draft.data);
         setMessage(`新しい画面の下書き（${when(draft.savedAt)}・${draft.savedBy}）を開きました`);
         setGen((g) => g + 1);
+        setLoadError('');
         return;
       }
       const isNew = !!main.isNew || !!draft?.isNew;
@@ -100,14 +105,17 @@ export function Studio({ registry, screens: repoScreens, brand: givenBrand, back
       setCurrent(draft?.data ?? main.data);
       setMessage(draft ? `下書き（${when(draft.savedAt)}・${draft.savedBy}）を開きました` : '');
       setGen((g) => g + 1);
+      setLoadError('');
     } catch (e) {
       if (seq !== openSeqRef.current) return;
       setMessage(`開けませんでした: ${errText(e)}`);
+      setLoadError(`画面を開けませんでした: ${errText(e)}`);
     }
   }, []);
 
   useEffect(() => {
     if (!backend) return;
+    setLoadError('');
     void (async () => {
       try {
         const list = await backend.list();
@@ -115,9 +123,10 @@ export function Studio({ registry, screens: repoScreens, brand: givenBrand, back
         if (list[0]) await open(backend, list[0].name, true, !!list[0].isNew);
       } catch (e) {
         setMessage(`画面の一覧を読めませんでした: ${errText(e)}`);
+        setLoadError(`画面の一覧を読めませんでした: ${errText(e)}`);
       }
     })();
-  }, [backend, open]);
+  }, [backend, open, reloadKey]);
 
   if (!backend) return <p className="studio-loading">読み込んでいます…</p>;
 
@@ -314,7 +323,16 @@ export function Studio({ registry, screens: repoScreens, brand: givenBrand, back
             />,
           )
         ) : (
-          <p className="studio-loading">画面を開いています…</p>
+          loadError ? (
+            <div className="studio-loading" role="alert">
+              <p>{loadError}</p>
+              <button type="button" onClick={() => setReloadKey((k) => k + 1)}>
+                再読み込み
+              </button>
+            </div>
+          ) : (
+            <p className="studio-loading">画面を開いています…</p>
+          )
         )}
       </div>
     </div>

@@ -193,20 +193,39 @@ export function localBackend(
   };
 }
 
-async function call<T>(fetcher: typeof fetch, method: string, path: string, body?: unknown): Promise<T> {
-  const r = await fetcher(path, {
-    method,
-    credentials: 'same-origin',
-    headers: { 'X-Studio': '1', ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
-  const j = (await r.json().catch(() => ({}))) as { error?: string; code?: string; errors?: string[] };
-  if (!r.ok) throw new BackendError(j.error || `サーバーが断りました（${r.status}）`, r.status, j.code ?? '', j.errors ?? []);
+// 読むだけの要求（GET）は、途中の一時的な失敗（502・503・504、通信の失敗）なら少し待ってやり直す。
+// 書き込み（PUT・POST・DELETE）は二重にならないようにやり直さない
+export const GET_RETRY_DELAYS_MS = [800, 2000];
+const RETRY_STATUS = new Set([502, 503, 504]);
+
+async function callServer<T>(fetcher: typeof fetch, method: string, path: string, body?: unknown, retryDelays: readonly number[] = GET_RETRY_DELAYS_MS): Promise<T> {
+  const send = () =>
+    fetcher(path, {
+      method,
+      credentials: 'same-origin',
+      headers: { 'X-Studio': '1', ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+  const delays = method === 'GET' ? retryDelays : [];
+  let r: Response | undefined;
+  for (let i = 0; ; i++) {
+    try {
+      r = await send();
+      if (!RETRY_STATUS.has(r.status) || i >= delays.length) break;
+    } catch (e) {
+      if (i >= delays.length) throw new BackendError(`サーバーにつながりませんでした（${e instanceof Error ? e.message : String(e)}）`, 0);
+    }
+    await new Promise((res) => setTimeout(res, delays[i]));
+  }
+  const res = r!;
+  const j = (await res.json().catch(() => ({}))) as { error?: string; code?: string; errors?: string[] };
+  if (!res.ok) throw new BackendError(j.error || `サーバーが断りました（${res.status}）`, res.status, j.code ?? '', j.errors ?? []);
   return j as T;
 }
 
-export function serverBackend(who: string, fetcher: typeof fetch = fetch): Backend {
+export function serverBackend(who: string, fetcher: typeof fetch = fetch, retryDelays: readonly number[] = GET_RETRY_DELAYS_MS): Backend {
   const enc = encodeURIComponent;
+  const call = <T>(f: typeof fetch, method: string, path: string, body?: unknown) => callServer<T>(f, method, path, body, retryDelays);
   return {
     mode: 'server',
     who,

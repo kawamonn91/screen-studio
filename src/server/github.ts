@@ -24,6 +24,15 @@ export interface ScreenFile {
   sha: string;
 }
 
+export interface ScreenEntry {
+  name: string;
+  sha?: string;
+}
+
+// 読むだけの要求（GET）が GitHub の一時的な失敗（5xx・通信の失敗）で落ちたときに、もう一度だけ試すまでの待ち時間
+const RETRY_DELAY_MS = 500;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
 export class GitHub {
   private token = '';
   private tokenExp = 0;
@@ -32,6 +41,7 @@ export class GitHub {
     private readonly o: { appId: string; installationId: string; privateKey: string; owner: string; repo: string },
     private readonly fetcher: Fetch = fetch,
     private readonly now: () => number = () => Date.now(),
+    private readonly retryDelayMs: number = RETRY_DELAY_MS,
   ) {}
 
   private get repoPath() {
@@ -55,16 +65,33 @@ export class GitHub {
 
   private async call<T>(method: string, path: string, body?: unknown, ok404 = false): Promise<T | null> {
     const token = await this.installationToken();
-    const r = await this.fetcher(`${API}${path}`, {
-      method,
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: 'application/vnd.github+json',
-        'X-GitHub-Api-Version': '2022-11-28',
-        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
-      },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-    });
+    const send = () =>
+      this.fetcher(`${API}${path}`, {
+        method,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/vnd.github+json',
+          'X-GitHub-Api-Version': '2022-11-28',
+          ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        },
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+      });
+    let r: Response;
+    if (method === 'GET') {
+      // 読むだけなので、一時的な失敗は1回だけやり直す（書き込みは二重にならないようにやり直さない）
+      try {
+        r = await send();
+      } catch {
+        await sleep(this.retryDelayMs);
+        r = await send();
+      }
+      if (r.status >= 500) {
+        await sleep(this.retryDelayMs);
+        r = await send();
+      }
+    } else {
+      r = await send();
+    }
     if (ok404 && r.status === 404) return null;
     if (!r.ok) {
       const msg = await r.text().catch(() => '');
@@ -79,12 +106,13 @@ export class GitHub {
   }
 
   // main の web/screens/ の画面（screen.schema.json を除く）
-  async listScreens(): Promise<string[]> {
-    const r = await this.call<{ name: string; type: string }[]>('GET', `${this.repoPath}/contents/web/screens?ref=main`);
+  // sha はファイルの中身の版（同じ sha なら中身も同じなので、見出しを覚えておける）
+  async listScreens(): Promise<ScreenEntry[]> {
+    const r = await this.call<{ name: string; type: string; sha: string }[]>('GET', `${this.repoPath}/contents/web/screens?ref=main`);
     return (r ?? [])
       .filter((f) => f.type === 'file' && /^[a-z0-9-]{1,40}\.json$/.test(f.name) && f.name !== 'screen.schema.json')
-      .map((f) => f.name.replace(/\.json$/, ''))
-      .sort();
+      .map((f) => ({ name: f.name.replace(/\.json$/, ''), sha: f.sha }))
+      .sort((a, b) => a.name.localeCompare(b.name));
   }
 
   private static checkName(name: string) {
