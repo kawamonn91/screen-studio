@@ -21,7 +21,7 @@ export function createDraftStorage(prefix: string = DEFAULT_STUDIO_UI_BRAND.stor
       const names: string[] = [];
       for (let i = 0; i < storage.length; i++) {
         const k = storage.key(i);
-        if (k && k.startsWith(prefix)) names.push(k.slice(prefix.length));
+        if (k?.startsWith(prefix)) names.push(k.slice(prefix.length));
       }
       return names.sort();
     },
