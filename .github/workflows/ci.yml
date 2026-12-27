@@ -50,7 +50,7 @@ jobs:
           tgz="$(npm pack --silent)"
           smoke="$(mktemp -d)"
           trap 'rm -rf "$smoke" "$tgz"' EXIT
-          npm --prefix "$smoke" install --no-save "./$tgz"
+          npm --prefix "$smoke" install --no-save "./$tgz" react react-dom @puckeditor/core
           node --input-type=module -e "
             const s = await import('$smoke/node_modules/@kawamonn91/screen-studio/dist/screen/index.js');
             const st = await import('$smoke/node_modules/@kawamonn91/screen-studio/dist/studio/index.js');
