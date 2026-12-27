@@ -1,0 +1,53 @@
+# Dependabot の小さな更新（マイナー・パッチ）の PR は、CI が通ったら自動でマージする。
+# メジャー更新・0.x のマイナー更新・人のコミットが入った PR は対象外で、人がマージする（判定は .github/scripts/dependabot-auto-merge.py）。
+# - workflow_run なので、この定義と判定のスクリプトは main のものが使われる。PR のコードは取り出さない
+# - 止めたいとき: gh workflow disable dependabot-auto-merge.yml
+name: dependabot-auto-merge
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: 判定し直す PR の番号
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  dependabot-auto-merge:
+    name: dependabot-auto-merge
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.actor.login == 'dependabot[bot]' &&
+      github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write # マージ
+      pull-requests: write # マージ
+      checks: read # CI の結果を見る
+      actions: write # マージ後に main の CI を起動する
+    concurrency:
+      group: dependabot-auto-merge-${{ github.event.workflow_run.head_branch || inputs.pr }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: 小さな更新なら、マージする
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ inputs.pr || github.event.workflow_run.pull_requests[0].number }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: python3 .github/scripts/dependabot-auto-merge.py

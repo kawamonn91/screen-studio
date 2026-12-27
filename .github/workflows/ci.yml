@@ -5,6 +5,8 @@ on:
     branches: [main]
   push:
     branches: [main]
+  # Dependabot の自動マージのあとに、main で流す（dependabot-auto-merge.yml）
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -26,6 +28,7 @@ jobs:
       - name: リポジトリ規約チェック
         run: |
           python3 .github/scripts/repo-guard.py --self-test
+          python3 .github/scripts/dependabot-auto-merge.py --self-test
           python3 .github/scripts/repo-guard.py --check-actions-sha --check-secrets --public-repo
 
       - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0

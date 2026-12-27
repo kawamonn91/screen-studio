@@ -4,10 +4,20 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        update-types: [minor, patch]
   - package-ecosystem: npm
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      deps:
+        update-types: [minor, patch]
     ignore:
       # Node の型は、使っている Node の版に合わせる。Node を上げるときに手で上げる
       - dependency-name: "@types/node"
