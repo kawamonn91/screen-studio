@@ -250,7 +250,8 @@ function DataTable(p: RenderProps) {
   if (sortBy in info.fields) {
     const dir = str(p.sortDir, 'asc') === 'desc' ? -1 : 1;
     rows = [...rows].sort((a, b) => {
-      const x = a[sortBy], y = b[sortBy];
+      const x = a[sortBy];
+      const y = b[sortBy];
       if (x === y) return 0;
       if (x === null || x === undefined || x === '') return 1; // 空は最後
       if (y === null || y === undefined || y === '') return -1;
@@ -328,7 +329,8 @@ function BarList(p: RenderProps) {
   const api = useScreen();
   const dataset = str(p.dataset);
   const info = api.catalog.datasets[dataset];
-  const lf = str(p.labelField), vf = str(p.valueField);
+  const lf = str(p.labelField);
+  const vf = str(p.valueField);
   if (!info || !(lf in info.fields) || !(vf in info.fields)) return null;
   const rows = filteredRows(api, dataset);
   const max = Math.max(1, ...rows.map((r) => num(r[vf], 0)));

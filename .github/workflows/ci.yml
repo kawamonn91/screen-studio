@@ -20,6 +20,13 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: リポジトリ規約チェック
+        run: |
+          python3 .github/scripts/repo-guard.py --self-test
+          python3 .github/scripts/repo-guard.py --check-actions-sha --check-secrets --public-repo
 
       - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
         with:
@@ -29,13 +36,25 @@ jobs:
       - name: 依存のインストール
         run: npm ci --no-audit --no-fund
 
-      - name: 型チェック
-        run: npm run typecheck
+      - name: 型チェック・Lint
+        run: |
+          npm run typecheck
+          npx --yes @biomejs/biome@1.9.4 lint src
 
       - name: 単体テスト
         run: npm test
 
-      - name: ビルドとパッケージ構成の確認
+      - name: ビルドとパッケージ構成・exports のスモークテスト
         run: |
           npm run build
-          npm pack --dry-run
+          tgz="$(npm pack --silent)"
+          smoke="$(mktemp -d)"
+          trap 'rm -rf "$smoke" "$tgz"' EXIT
+          npm --prefix "$smoke" install --no-save "./$tgz" react react-dom @puckeditor/core
+          node --input-type=module -e "
+            const s = await import('$smoke/node_modules/@kawamonn91/screen-studio/dist/screen/index.js');
+            const st = await import('$smoke/node_modules/@kawamonn91/screen-studio/dist/studio/index.js');
+            const sv = await import('$smoke/node_modules/@kawamonn91/screen-studio/dist/server/index.js');
+            if (!s.Renderer || !st.Studio || !sv.loadConfig) throw new Error('Missing exports');
+            console.log('Exports smoke test OK');
+          "

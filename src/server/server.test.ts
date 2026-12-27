@@ -130,7 +130,7 @@ describe('studio-server', () => {
         STUDIO_GITHUB_INSTALLATION_ID: '2',
         STUDIO_GITHUB_APP_KEY_FILE: '/key.pem',
       },
-      () => '-----BEGIN PRIVATE KEY-----\nxxx\n-----END PRIVATE KEY-----',
+      () => '-----BEGIN PRIVATE KEY-----\nxxx\n-----END PRIVATE KEY-----', // guard:ignore
       { owner: 'org', repo: 'app' },
     );
     expect(cfg.github.owner).toBe('org');
@@ -149,7 +149,7 @@ describe('studio-server', () => {
           STUDIO_GITHUB_INSTALLATION_ID: '2',
           STUDIO_GITHUB_APP_KEY_FILE: '/key.pem',
         },
-        () => '-----BEGIN PRIVATE KEY-----\nxxx\n-----END PRIVATE KEY-----',
+        () => '-----BEGIN PRIVATE KEY-----\nxxx\n-----END PRIVATE KEY-----', // guard:ignore
         { owner: 'org', repo: 'app' },
       ),
     ).toThrow(/https:\/\//);
