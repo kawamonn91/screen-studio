@@ -6,6 +6,7 @@ dependabot-auto-merge.yml から main の版が呼ばれる。PR のコードは
   - Dependabot が作った PR でない、下書き、main 向けでない、CI のあとに中身が変わった
   - Dependabot のほかの人のコミット（競合の手直しや「Update branch」を含む）が入っている、署名が確かめられない
   - メジャー更新、または 0.x のマイナー更新（互換性の約束がない）を含む（ALLOW_MAJOR=1 のときはマージする）
+  - .github/workflows/ を変える（GITHUB_TOKEN ではマージできない）
   - MANUAL_PATHS（空白区切りの、人が確かめる場所）を変える
   - build が通っていない、ほかのチェックが失敗しているか終わっていない
 
@@ -64,6 +65,8 @@ def reason_to_skip(pr, commits, files, checks, head_sha, repo, manual_paths, all
         if kind.endswith('minor') and re.match(r'v?0\.', version):
             return f'0.x のマイナー更新を含む（{name} {version}）'
     for f in files:
+        if f.startswith('.github/workflows/'):
+            return f'ワークフローの変更は GITHUB_TOKEN ではマージできない（{f}）'
         if any(f.startswith(p) for p in manual_paths):
             return f'人が確かめる場所を変える（{f}）'
     latest = {}
@@ -211,6 +214,8 @@ def self_test():
         ('下書き', judge(pr(draft=True)), False),
         ('fork', judge(pr(head={'sha': 'h', 'repo': None})), False),
         ('中身が変わった', judge(head='old'), False),
+        ('ワークフローの変更', judge(files=['.github/workflows/ci.yml']), False),
+        ('メジャーを許してもワークフローは止める', judge(files=['.github/workflows/ci.yml'], major=True), False),
         ('人が確かめる場所', judge(files=['apps/manual/package.json']), False),
         ('build の失敗', judge(checks=[check(1, 'build', 'success'), check(2, 'build', 'failure')]), False),
         ('build がない', judge(checks=[]), False),
